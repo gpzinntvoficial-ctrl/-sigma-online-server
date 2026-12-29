@@ -6,6 +6,7 @@ const crypto = require('node:crypto');
 const PORT = Number(process.env.PORT || 10000);
 const SUPABASE_URL = (process.env.SUPABASE_URL || 'https://poylaxhdefignoouvmgn.supabase.co').replace(/\/$/, '');
 const SUPABASE_PUBLIC_KEY = process.env.SUPABASE_PUBLISHABLE_KEY || process.env.SUPABASE_ANON_KEY || '';
+const LAUNCHER_MANIFEST_URL = process.env.SIGMA_LAUNCHER_MANIFEST_URL || '';
 const MAX_PLAYERS_PER_ROOM = 30;
 const MAX_MESSAGE_BYTES = 8192;
 const rooms = new Map();
@@ -201,10 +202,31 @@ function parseFrames(peer, chunk) {
 }
 
 function createServer() {
-  const server = http.createServer((request, response) => {
+  const server = http.createServer(async (request, response) => {
     if (request.method === 'GET' && (request.url === '/health' || request.url === '/health/')) {
       response.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
-      response.end(JSON.stringify({ ok: true, service: 'sigma-online-server', websocket: '/ws', authConfigured: Boolean(SUPABASE_PUBLIC_KEY) }));
+      response.end(JSON.stringify({ ok: true, service: 'sigma-online-server', websocket: '/ws', authConfigured: Boolean(SUPABASE_PUBLIC_KEY), protocol: 15, launcherManifestConfigured: Boolean(LAUNCHER_MANIFEST_URL) }));
+      return;
+    }
+    if (request.method === 'GET' && request.url === '/launcher/manifest.json') {
+      if (!LAUNCHER_MANIFEST_URL) {
+        response.writeHead(503, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+        response.end('{"error":"release_manifest_not_configured"}');
+        return;
+      }
+      try {
+        const target = new URL(LAUNCHER_MANIFEST_URL);
+        if (target.protocol !== 'https:') throw new Error('HTTPS manifest source required');
+        const upstream = await fetch(target, { signal: AbortSignal.timeout(10000) });
+        if (!upstream.ok) throw new Error(`Manifest source returned ${upstream.status}`);
+        const body = await upstream.text();
+        if (body.length > 2_000_000) throw new Error('Manifest is too large');
+        response.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+        response.end(body);
+      } catch (_) {
+        response.writeHead(503, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+        response.end('{"error":"release_manifest_unavailable"}');
+      }
       return;
     }
     response.writeHead(404, { 'content-type': 'application/json; charset=utf-8' }); response.end('{"error":"not_found"}');
