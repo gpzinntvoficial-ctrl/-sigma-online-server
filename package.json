@@ -1,0 +1,15 @@
+{
+  "name": "sigma-online-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Sigma Online WebSocket relay for Unity clients",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
+
