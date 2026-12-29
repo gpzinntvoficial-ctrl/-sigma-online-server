@@ -189,6 +189,10 @@ function processCommand(peer, line) {
     return;
   }
   const match=matches.get(peer.room);
+  if (match && !match.started && args[0]==='WAITING' && args.length===5) {
+    processCommand(peer,['MOVE',...args.slice(1),'idle'].join('|'));
+    return;
+  }
   if (match && args[0]==='MATCH' && args[1]==='PVP_Paradise' && match.started && !peer.inMap) {
     peer.inMap=true; peer.hasMove=false; return;
   }
@@ -262,6 +266,7 @@ function parseFrames(peer, chunk) {
     for (let i = 0; i < payload.length; i++) payload[i] ^= mask[i & 3];
     if (opcode === 0x8) { closePeer(peer, 1000, 'closed'); return; }
     if (opcode === 0x9) { peer.socket.write(Buffer.concat([Buffer.from([0x8a, payload.length]), payload])); continue; }
+    if (opcode === 0xA) continue; // heartbeat pong
     if (opcode !== 0x1) return closePeer(peer, 1003, 'text frames only');
     processCommand(peer, payload.toString('utf8'));
   }
@@ -271,7 +276,7 @@ function createServer() {
   const server = http.createServer(async (request, response) => {
     if (request.method === 'GET' && (request.url === '/health' || request.url === '/health/')) {
       response.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
-      response.end(JSON.stringify({ ok: true, service: 'sigma-online-server', websocket: '/ws', authConfigured: Boolean(SUPABASE_PUBLIC_KEY), protocol: 15, matchmaking: 14, launcherManifestConfigured: Boolean(LAUNCHER_MANIFEST_URL) }));
+      response.end(JSON.stringify({ ok: true, service: 'sigma-online-server', websocket: '/ws', authConfigured: Boolean(SUPABASE_PUBLIC_KEY), protocol: 15, matchmaking: 14, waitingReady: true, launcherManifestConfigured: Boolean(LAUNCHER_MANIFEST_URL) }));
       return;
     }
     if (request.method === 'GET' && request.url === '/launcher/manifest.json') {
