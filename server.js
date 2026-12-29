@@ -95,6 +95,60 @@ function parseFloatSafe(text) {
   return Number.isFinite(value) ? value : null;
 }
 
+const matches = new Map();
+let roundId = 0;
+function allocateRoom(peer) {
+  if (matches.has(peer.room)) return peer.room;
+  for (const [name,m] of matches) {
+    if (!m.started && roomPeers(name).size < MAX_PLAYERS_PER_ROOM) return name;
+  }
+  const name = 'BattleRoyale-'+(++roundId);
+  matches.set(name,{ bots:[], started:false, deadline:0, origin:null });
+  return name;
+}
+function updateMatches(now) {
+  for (const [room,m] of matches) {
+    const humans = roomPeers(room);
+    if (!humans.size) { matches.delete(room); continue; }
+    const anchor = Array.from(humans).find(p=>p.hasMove && (!m.started || p.inMap));
+    if (!anchor && !m.origin) continue;
+    if (!m.origin) m.origin = {x:anchor.x,y:anchor.y,z:anchor.z};
+    if (!m.started) {
+      if (!m.deadline) m.deadline = now+29000;
+      while (m.bots.length+humans.size>30) broadcast(room,'LEFT|'+m.bots.pop().id);
+      while (m.bots.length+humans.size<30 && (now>=m.deadline-10000 || m.bots.length<Math.ceil((now-m.deadline+29250)/250))) {
+        const i=m.bots.length;
+        m.bots.push({id:'B'+room.slice(13)+'_'+i,room,hp:100,alive:true,weapon:'Pistol',ammo:12,reserve:48,hasMove:true});
+        broadcast(room,combat(m.bots[i]));
+      }
+      const seconds=Math.ceil((m.deadline-now)/1000);
+      if (seconds<=0) {
+        m.started=true;
+        m.origin=null;
+        for(const p of humans) { p.hasMove=false; p.inMap=false; }
+        for(const b of m.bots) b.hasMove=false;
+        broadcast(room,'MATCHSTART|'+room+'|PVP_Paradise');
+        continue;
+      }
+      if(seconds<=10) broadcast(room,'COUNTDOWN|'+room+'|'+seconds);
+      else broadcast(room,'QUEUE|'+room+'|'+(humans.size+m.bots.length));
+    }
+    for(let i=0;i<m.bots.length;i++) {
+      const b=m.bots[i];
+      if (!b.alive) continue;
+      const ring=i<6?0:i<16?1:2;
+      const angle=(i-[0,6,16][ring])*2*Math.PI/[6,10,13][ring]+now*.00045*(ring===1?-1:1);
+      const radius=(1.6+ring*1.6)*(m.started?2:1);
+      const jump=(now+i*800)%6200/800;
+      b.x=m.origin.x+Math.sin(angle)*radius;
+      b.z=m.origin.z+Math.cos(angle)*radius;
+      b.y=m.origin.y+(jump<1?3*jump*(1-jump):0);
+      b.hasMove=true;
+      broadcast(room,state(b,b.x.toFixed(2),b.y.toFixed(2),b.z.toFixed(2),(angle*180/Math.PI+(ring===1?-90:90))%360,jump<1?'jump':'walk'));
+    }
+  }
+}
+
 function processCommand(peer, line) {
   if (typeof line !== 'string' || line.length > 256 || /[\r\n\u0000]/.test(line)) return;
   const args = line.split('|');
@@ -106,7 +160,9 @@ function processCommand(peer, line) {
     return;
   }
   if (args[0] === 'ROOM' && args.length === 2) {
-    const room = validRoom(args[1]);
+    const requested=validRoom(args[1]);
+    if(requested.startsWith('BattleRoyale-')) return;
+    const room=requested==='BattleRoyale'?allocateRoom(peer):requested;
     const current = roomPeers(room);
     const already = peer.room === room;
     if (!already && current.size >= MAX_PLAYERS_PER_ROOM) { send(peer, `ROOMFULL|${room}`); return; }
@@ -114,7 +170,7 @@ function processCommand(peer, line) {
     if (!already) {
       roomPeers(old).delete(peer);
       if (roomPeers(old).size === 0) rooms.delete(old);
-      peer.room = room;
+      peer.room = room; peer.hasMove=false; peer.inMap=false;
       if (!rooms.has(room)) rooms.set(room, new Set());
       rooms.get(room).add(peer);
       broadcast(old, `LEFT|${peer.id}`);
@@ -124,9 +180,19 @@ function processCommand(peer, line) {
       if (other !== peer) send(peer, combat(other));
       if (other !== peer && other.hasMove) send(peer, state(other, other.x, other.y, other.z, other.yaw, other.motion));
     }
+    if(matches.has(room)) {
+      const m=matches.get(room);
+      while(m.bots.length+roomPeers(room).size>30) broadcast(room,'LEFT|'+m.bots.pop().id);
+      for(const bot of m.bots) send(peer,combat(bot));
+    }
     broadcast(room, combat(peer));
     return;
   }
+  const match=matches.get(peer.room);
+  if (match && args[0]==='MATCH' && args[1]==='PVP_Paradise' && match.started && !peer.inMap) {
+    peer.inMap=true; peer.hasMove=false; return;
+  }
+  if(match && match.started && !peer.inMap) return;
   if (args[0] === 'MOVE' && args.length === 6) {
     const [x, y, z, yaw] = args.slice(1, 5).map(parseFloatSafe);
     const motion = args[5];
@@ -157,7 +223,7 @@ function processCommand(peer, line) {
     return;
   }
   if (args[0] === 'FIRE' && args.length === 2) {
-    const target = Array.from(roomPeers(peer.room)).find(item => item.id === args[1] && item !== peer && item.alive);
+    const target = Array.from(roomPeers(peer.room)).concat(match?match.bots:[]).find(item => item.id === args[1] && item !== peer && item.alive);
     const now = Date.now();
     if (!peer.alive || peer.weapon === 'None' || peer.ammo < 1 || now - peer.lastFire < (peer.weapon === 'Pistol' ? 280 : 105) || !target || !peer.hasMove || !target.hasMove) return;
     const dx = target.x - peer.x, dy = (target.y + .9) - (peer.y + .9), dz = target.z - peer.z;
@@ -205,7 +271,7 @@ function createServer() {
   const server = http.createServer(async (request, response) => {
     if (request.method === 'GET' && (request.url === '/health' || request.url === '/health/')) {
       response.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
-      response.end(JSON.stringify({ ok: true, service: 'sigma-online-server', websocket: '/ws', authConfigured: Boolean(SUPABASE_PUBLIC_KEY), protocol: 15, launcherManifestConfigured: Boolean(LAUNCHER_MANIFEST_URL) }));
+      response.end(JSON.stringify({ ok: true, service: 'sigma-online-server', websocket: '/ws', authConfigured: Boolean(SUPABASE_PUBLIC_KEY), protocol: 15, matchmaking: 14, launcherManifestConfigured: Boolean(LAUNCHER_MANIFEST_URL) }));
       return;
     }
     if (request.method === 'GET' && request.url === '/launcher/manifest.json') {
@@ -295,6 +361,7 @@ async function authenticateHello(peer, line) {
 if (require.main === module) {
   const server = createServer();
   server.listen(PORT, '0.0.0.0', () => console.log(`Sigma Online WSS listening on 0.0.0.0:${PORT}`));
+  setInterval(()=>updateMatches(Date.now()),250).unref();
   const heartbeat = setInterval(() => {
     for (const group of rooms.values()) for (const peer of group) {
       if (peer.socket.destroyed) removePeer(peer);
