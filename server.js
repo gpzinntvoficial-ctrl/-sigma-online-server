@@ -220,7 +220,9 @@ function createServer() {
     socket.on('data', chunk => {
       if (!peer.authenticated) {
         peer.buffer = Buffer.concat([peer.buffer, chunk]);
-        const line = firstFrameText(peer);
+        let line;
+        try { line = firstFrameText(peer); }
+        catch (error) { closePeer(peer, 1002, error.message || 'invalid hello frame'); return; }
         if (line === null) return;
         peer.buffer = Buffer.alloc(0);
         authenticateHello(peer, line).catch(error => closePeer(peer, 1008, error.message));
