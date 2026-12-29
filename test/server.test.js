@@ -27,6 +27,20 @@ test('health route responds without exposing configuration values', async t => {
   assert.equal(json.ok, true);
   assert.equal(json.service, 'sigma-online-server');
   assert.equal(json.authConfigured, false);
+  assert.equal(json.protocol, 15);
+});
+
+test('launcher manifest route reports when no release has been published', async t => {
+  const server = createServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const body = await new Promise((resolve, reject) => {
+    http.get(`http://127.0.0.1:${server.address().port}/launcher/manifest.json`, res => {
+      let data = ''; res.setEncoding('utf8'); res.on('data', part => data += part); res.on('end', () => resolve({ status: res.statusCode, data }));
+    }).on('error', reject);
+  });
+  assert.equal(body.status, 503);
+  assert.equal(JSON.parse(body.data).error, 'release_manifest_not_configured');
 });
 
 test('WebSocket route upgrades and rejects HELLO when auth is not configured', async t => {
