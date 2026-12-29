@@ -44,27 +44,31 @@ function combat(peer) {
   return `COMBAT|${peer.id}|${peer.hp}|${peer.weapon}|${peer.ammo}|${peer.reserve}|${peer.alive ? 1 : 0}|${peer.room}`;
 }
 
-function removePeer(peer) {
+function removePeer(peer, endSocket = true) {
   if (!peer || peer.closed) return;
   peer.closed = true;
-  const group = roomPeers(peer.room);
-  group.delete(peer);
-  if (group.size === 0) rooms.delete(peer.room);
-  if (peersByUser.get(peer.userId) === peer) peersByUser.delete(peer.userId);
-  broadcast(peer.room, `LEFT|${peer.id}`);
-  try { peer.socket.end(); } catch (_) { /* already closed */ }
+  if (peer.authenticated) {
+    const group = roomPeers(peer.room);
+    group.delete(peer);
+    if (group.size === 0) rooms.delete(peer.room);
+    if (peersByUser.get(peer.userId) === peer) peersByUser.delete(peer.userId);
+    broadcast(peer.room, `LEFT|${peer.id}`);
+  }
+  if (endSocket) { try { peer.socket.end(); } catch (_) { /* already closed */ } }
 }
 
 function closePeer(peer, code, reason) {
   if (!peer || peer.closed) return;
+  let frame;
   try {
     const body = Buffer.from(reason || '', 'utf8');
     const payload = Buffer.alloc(2 + Math.min(body.length, 120));
     payload.writeUInt16BE(code, 0);
     body.copy(payload, 2, 0, payload.length - 2);
-    peer.socket.write(Buffer.concat([Buffer.from([0x88, payload.length]), payload]));
+    frame = Buffer.concat([Buffer.from([0x88, payload.length]), payload]);
   } catch (_) { /* best effort */ }
-  removePeer(peer);
+  removePeer(peer, false);
+  try { peer.socket.end(frame); } catch (_) { /* already closed */ }
 }
 
 async function validateAccessToken(token) {
