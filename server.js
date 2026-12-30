@@ -274,6 +274,34 @@ function parseFrames(peer, chunk) {
 
 function createServer() {
   const server = http.createServer(async (request, response) => {
+    if (request.url?.split('?')[0] === '/auth/config') {
+      const origin = request.headers.origin || '';
+      const allowedOrigins = new Set(['https://oneshot-royale-game.onrender.com', 'http://localhost:8000', 'http://127.0.0.1:8000']);
+      if (origin && !allowedOrigins.has(origin)) {
+        response.writeHead(403, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+        response.end('{"error":"origin_not_allowed"}');
+        return;
+      }
+      if (origin) response.setHeader('access-control-allow-origin', origin);
+      response.setHeader('vary', 'Origin');
+      response.setHeader('access-control-allow-methods', 'GET, OPTIONS');
+      response.setHeader('access-control-allow-headers', 'Content-Type, Authorization, apikey');
+      response.setHeader('cache-control', 'no-store');
+      if (request.method === 'OPTIONS') { response.writeHead(204); response.end(); return; }
+      if (request.method !== 'GET') {
+        response.writeHead(405, { 'content-type': 'application/json; charset=utf-8' });
+        response.end('{"error":"method_not_allowed"}');
+        return;
+      }
+      if (!SUPABASE_PUBLIC_KEY) {
+        response.writeHead(503, { 'content-type': 'application/json; charset=utf-8' });
+        response.end('{"error":"auth_not_configured"}');
+        return;
+      }
+      response.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+      response.end(JSON.stringify({ url: SUPABASE_URL, publishableKey: SUPABASE_PUBLIC_KEY }));
+      return;
+    }
     if (request.method === 'GET' && (request.url === '/health' || request.url === '/health/')) {
       response.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
       response.end(JSON.stringify({ ok: true, service: 'sigma-online-server', websocket: '/ws', authConfigured: Boolean(SUPABASE_PUBLIC_KEY), protocol: 15, matchmaking: 14, waitingReady: true, launcherManifestConfigured: Boolean(LAUNCHER_MANIFEST_URL) }));
