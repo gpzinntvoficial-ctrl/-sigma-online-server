@@ -274,6 +274,25 @@ function parseFrames(peer, chunk) {
 
 function createServer() {
   const server = http.createServer(async (request, response) => {
+    const pathname = request.url?.split('?')[0];
+    if (pathname === '/stats/online') {
+      response.setHeader('access-control-allow-origin', '*');
+      response.setHeader('access-control-allow-methods', 'GET, OPTIONS');
+      response.setHeader('cache-control', 'no-store');
+      if (request.method === 'OPTIONS') {
+        response.writeHead(204);
+        response.end();
+        return;
+      }
+      if (request.method !== 'GET') {
+        response.writeHead(405, { 'content-type': 'application/json; charset=utf-8' });
+        response.end('{"error":"method_not_allowed"}');
+        return;
+      }
+      response.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+      response.end(JSON.stringify({ online_players: peersByUser.size }));
+      return;
+    }
     if (request.url?.split('?')[0] === '/auth/config') {
       const origin = request.headers.origin || '';
       const allowedOrigins = new Set(['https://oneshot-royale-game.onrender.com', 'http://localhost:8000', 'http://127.0.0.1:8000']);
