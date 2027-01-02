@@ -30,6 +30,27 @@ test('health route responds without exposing configuration values', async t => {
   assert.equal(json.protocol, 15);
 });
 
+test('online stats route exposes only the live connected player count', async t => {
+  const server = createServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const body = await new Promise((resolve, reject) => {
+    http.get({
+      hostname: '127.0.0.1',
+      port: server.address().port,
+      path: '/stats/online',
+      headers: { Origin: 'https://sigma-online-website-3xhs.onrender.com' }
+    }, res => {
+      let data = ''; res.setEncoding('utf8'); res.on('data', part => data += part);
+      res.on('end', () => resolve({ status: res.statusCode, data, cors: res.headers['access-control-allow-origin'], cache: res.headers['cache-control'] }));
+    }).on('error', reject);
+  });
+  assert.equal(body.status, 200);
+  assert.equal(body.cors, '*');
+  assert.equal(body.cache, 'no-store');
+  assert.equal(JSON.parse(body.data).online_players, 0);
+});
+
 test('launcher manifest route reports when no release has been published', async t => {
   const server = createServer();
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
